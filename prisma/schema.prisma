@@ -1,0 +1,38 @@
+// Schemat bazy danych: jedno źródło prawdy o tabelach.
+// Po zmianie uruchom: pnpm prisma migrate dev --name <opis_zmiany>
+
+generator client {
+  provider = "prisma-client-js" // generuje typowany klient TS w node_modules
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL") // adres z pliku .env
+}
+
+// Jedna rozmowa = jedna aplikacja rozwijana w wielu wersjach.
+model Chat {
+  id        String    @id @default(nanoid(16)) // losowe ID, trafia do URL /chats/<id>
+  model     String // którego modelu AI używa ten czat
+  prompt    String // pierwszy prompt użytkownika
+  title     String
+  messages  Message[] // relacja 1 → wiele (tylko po stronie Prismy, bez kolumny w tabeli)
+  createdAt DateTime  @default(now())
+}
+
+// Wiadomość w czacie. role:
+//   "system"    - instrukcje dla modelu (jak pisać kod), zawsze position 0
+//   "user"      - to, co napisała osoba
+//   "assistant" - odpowiedź AI = nowa WERSJA aplikacji
+model Message {
+  id        String   @id @default(nanoid(16))
+  role      String
+  content   String // pełny tekst odpowiedzi (markdown z blokami kodu)
+  files     Json? // pliki wycięte z content: [{ path, language, code }]
+  position  Int // kolejność w czacie: 0, 1, 2...
+  chatId    String
+  chat      Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade) // usunięcie czatu usuwa jego wiadomości
+  createdAt DateTime @default(now())
+
+  @@index([chatId]) // szybkie "daj wszystkie wiadomości czatu X"
+}

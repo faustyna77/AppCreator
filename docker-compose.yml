@@ -1,0 +1,16 @@
+# Lokalna baza danych. Uruchom: docker compose up -d
+# Odpowiednik Neona z oryginału, tylko na Twojej maszynie.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: appcreator
+      POSTGRES_PASSWORD: appcreator
+      POSTGRES_DB: appcreator
+    ports:
+      - "127.0.0.1:5432:5432" # tylko localhost, nie wystawiamy bazy na świat
+    volumes:
+      - pgdata:/var/lib/postgresql/data # dane przetrwają restart kontenera
+
+volumes:
+  pgdata:

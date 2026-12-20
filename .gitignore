@@ -1,5 +1,10 @@
-# Object file
-*.o
+# zależności i build
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
 
-# Ada Library Information
-*.ali
+# sekrety: klucze API, hasło do bazy
+.env
+.env*.local
+tmp/

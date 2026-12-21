@@ -6,9 +6,11 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { DEFAULT_MODEL, MODELS } from "@/lib/models";
+import { requestReplyStream, useStreamContext } from "./providers";
 
 export default function PromptForm() {
   const router = useRouter();
+  const { setPending } = useStreamContext();
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState<string>(DEFAULT_MODEL);
   const [isLoading, setIsLoading] = useState(false);
@@ -32,7 +34,15 @@ export default function PromptForm() {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error ?? "Nie udało się utworzyć czatu");
       }
-      const { chatId } = await response.json();
+      const { chatId, lastMessageId } = await response.json();
+
+      // Trik z oryginału: zamawiamy odpowiedź AI JUŻ TERAZ, bez await.
+      // Model zaczyna pisać w trakcie przechodzenia na stronę czatu,
+      // a ta odbierze gotowy Promise ze wspólnego Contextu (providers.tsx).
+      setPending({
+        messageId: lastMessageId,
+        promise: requestReplyStream(lastMessageId),
+      });
 
       // Nawigacja do strony czatu bez przeładowania całej strony.
       router.push(`/chats/${chatId}`);

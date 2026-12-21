@@ -3,6 +3,7 @@
 // do przeglądarki trafia gotowy HTML.
 import type { Metadata } from "next";
 import "./globals.css";
+import { Providers } from "./providers";
 
 export const metadata: Metadata = {
   title: "AppCreator",
@@ -17,7 +18,8 @@ export default function RootLayout({
   return (
     <html lang="pl">
       <body className="min-h-screen bg-gray-50 text-gray-900 antialiased">
-        {children}
+        {/* Providers jest Client Componentem, ale może owijać Server Components. */}
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

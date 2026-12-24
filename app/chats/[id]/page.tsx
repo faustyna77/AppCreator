@@ -23,7 +23,7 @@ export default async function ChatPage({
       // Componentu, jest wysyłane do przeglądarki.
       messages: {
         orderBy: { position: "asc" },
-        select: { id: true, role: true, content: true, position: true },
+        select: { id: true, role: true, content: true, position: true, files: true },
       },
     },
   });

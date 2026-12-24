@@ -10,14 +10,7 @@
 import Together from "together-ai";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_MODEL, resolveModel } from "@/lib/models";
-
-// Ochrona przed podwójnym generowaniem tej samej odpowiedzi (np. dwa kliknięcia,
-// dwie karty). Każde generowanie kosztuje, więc pilnujemy, żeby na jedną
-// wiadomość poszło jedno wywołanie.
-// UPROSZCZENIE: Set w pamięci działa dla jednego procesu serwera. Oryginał trzyma
-// takie "claimy" w bazie (lib/server-rate-limit.ts), bo na Vercelu działa wiele
-// instancji naraz i każda ma własną pamięć.
-const startedGenerations = new Set<string>();
+import { claimGeneration } from "@/lib/generation-claims";
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
@@ -37,10 +30,10 @@ export async function POST(request: Request) {
   const newer = await prisma.message.count({
     where: { chatId: message.chatId, position: { gt: message.position } },
   });
-  if (newer > 0 || startedGenerations.has(messageId)) {
+  // Jedno generowanie na wiadomość (dwa kliknięcia, dwie karty = jeden koszt).
+  if (newer > 0 || !claimGeneration(messageId)) {
     return new Response("Odpowiedź już powstała lub powstaje", { status: 409 });
   }
-  startedGenerations.add(messageId);
 
   // 2. Składamy historię rozmowy: system + wszystkie wiadomości do tej włącznie.
   //    Model nic nie pamięta, więc za każdym razem dostaje całość (krok 3).

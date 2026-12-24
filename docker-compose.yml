@@ -3,6 +3,7 @@
 services:
   db:
     image: postgres:17
+    restart: unless-stopped # wstań sama po awarii lub restarcie serwera
     environment:
       POSTGRES_USER: appcreator
       POSTGRES_PASSWORD: appcreator

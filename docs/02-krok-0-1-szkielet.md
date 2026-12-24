@@ -10,6 +10,15 @@ pnpm dev               # aplikacja na http://localhost:3001
 
 Port 3001, bo 3000 zajmuje inny projekt na tej maszynie.
 
+Serwer słucha tylko na `127.0.0.1` (flaga `-H` w `package.json`). Bez niej Next.js
+nasłuchuje na wszystkich adresach, więc każdy w internecie mógłby generować aplikacje
+na Twój klucz API. Żeby otworzyć aplikację z własnego komputera, zrób tunel SSH:
+
+```bash
+ssh -L 3001:127.0.0.1:3001 t3factory@<adres-serwera>
+# potem w przeglądarce: http://localhost:3001
+```
+
 ## Co jest czym
 
 | Plik | Rola |

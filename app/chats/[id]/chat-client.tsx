@@ -5,18 +5,25 @@
 // Podział pracy:
 //   page.tsx (serwer)        czyta czat z bazy → przekazuje go tu jako props
 //   chat-client.tsx (klient) streaming, stan, interakcje
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { ChatCompletionStream } from "together-ai/lib/ChatCompletionStream";
-import { extractCodeFiles, extractProse } from "@/lib/code-blocks";
+import { extractCodeFiles, extractProse, type CodeFile } from "@/lib/code-blocks";
 import { requestReplyStream, useStreamContext } from "../../providers";
+import { saveAssistantMessage } from "./actions";
 
-type ChatMessage = { id: string; role: string; content: string; position: number };
+type ChatMessage = {
+  id: string;
+  role: string;
+  content: string;
+  position: number;
+  files: unknown; // JSON z bazy; dla odpowiedzi AI to CodeFile[]
+};
 type Chat = { id: string; title: string; model: string; messages: ChatMessage[] };
 
 export default function ChatClient({ chat }: { chat: Chat }) {
   const { pending, setPending } = useStreamContext();
   const [streamText, setStreamText] = useState("");
-  const [status, setStatus] = useState<"idle" | "streaming" | "done" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "streaming" | "saving" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
   const startedRef = useRef(false);
   const codeBoxRef = useRef<HTMLPreElement>(null);
@@ -45,9 +52,31 @@ export default function ChatClient({ chat }: { chat: Chat }) {
         // fromReadableStream składa z powrotem to, co serwer wysłał przez
         // toReadableStream(). Zdarzenie "content" przychodzi przy każdym
         // kawałku: delta = nowy kawałek, snapshot = cały tekst do tej pory.
+        let fullText = "";
         ChatCompletionStream.fromReadableStream(body)
-          .on("content", (_delta, snapshot) => setStreamText(snapshot))
-          .on("end", () => setStatus("done"))
+          .on("content", (_delta, snapshot) => {
+            fullText = snapshot;
+            setStreamText(snapshot);
+          })
+          .on("end", () => {
+            setStatus("saving");
+            // Krok 6: stream skończony → zapis w bazie przez Server Action.
+            // startTransition: React traktuje to jako jedną aktualizację, więc
+            // nowa wiadomość z bazy (przez refresh() w akcji) i wyczyszczenie
+            // podglądu streamu pojawią się na ekranie naraz, bez mrugnięcia.
+            startTransition(async () => {
+              try {
+                await saveAssistantMessage(chat.id, fullText);
+                startTransition(() => {
+                  setStreamText("");
+                  setStatus("idle");
+                });
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Zapis się nie udał");
+                setStatus("error");
+              }
+            });
+          })
           .on("error", (err) => {
             setError(err.message);
             setStatus("error");
@@ -57,7 +86,7 @@ export default function ChatClient({ chat }: { chat: Chat }) {
         setError(err.message);
         setStatus("error");
       });
-  }, [needsReply, lastMessage, pending, setPending]);
+  }, [needsReply, lastMessage, pending, setPending, chat.id]);
 
   // Przewijanie kodu na dół w miarę, jak przybywa tekstu.
   useEffect(() => {
@@ -77,17 +106,24 @@ export default function ChatClient({ chat }: { chat: Chat }) {
       <ol className="mt-8 space-y-4">
         {chat.messages
           .filter((m) => m.role !== "system") // prompt systemowy to kulisy
-          .map((m) => (
-            <li key={m.id} className={m.role === "user" ? "ml-auto max-w-[80%]" : ""}>
-              <div
-                className={`whitespace-pre-wrap rounded-xl p-4 text-sm ${
-                  m.role === "user" ? "bg-blue-600 text-white" : "border bg-white"
-                }`}
-              >
-                {m.role === "user" ? m.content : extractProse(m.content)}
-              </div>
-            </li>
-          ))}
+          .map((m) =>
+            m.role === "user" ? (
+              <li key={m.id} className="ml-auto max-w-[80%]">
+                <div className="whitespace-pre-wrap rounded-xl bg-blue-600 p-4 text-sm text-white">
+                  {m.content}
+                </div>
+              </li>
+            ) : (
+              <li key={m.id} className="rounded-xl border bg-white p-4 text-sm">
+                <p>{extractProse(m.content)}</p>
+                {/* Każda odpowiedź AI = nowa wersja aplikacji z kompletem plików */}
+                <p className="mt-3 inline-block rounded-lg bg-gray-100 px-3 py-1.5 text-xs text-gray-600">
+                  Wersja {versionNumber(chat.messages, m.id)} ·{" "}
+                  {((m.files as CodeFile[] | null) ?? []).map((f) => f.path).join(", ")}
+                </p>
+              </li>
+            ),
+          )}
       </ol>
 
       {status !== "idle" && (
@@ -98,7 +134,7 @@ export default function ChatClient({ chat }: { chat: Chat }) {
             )}
             <span className="font-medium">
               {status === "streaming" && "AI pisze kod..."}
-              {status === "done" && "Gotowe"}
+              {status === "saving" && "Zapisuję wersję..."}
               {status === "error" && "Błąd"}
             </span>
             <span className="text-gray-400">· {streamText.length} znaków</span>
@@ -127,12 +163,12 @@ export default function ChatClient({ chat }: { chat: Chat }) {
         </section>
       )}
 
-      {status === "done" && (
-        <p className="mt-4 rounded-xl bg-yellow-50 p-4 text-sm text-yellow-800">
-          Krok 5: odpowiedź przyszła na żywo, ale nie jest jeszcze zapisana w bazie.
-          Zapis dojdzie w kroku 6, a podgląd działającej aplikacji w kroku 7.
-        </p>
-      )}
     </main>
   );
+}
+
+// Numer wersji = która z kolei to odpowiedź AI w czacie (1, 2, 3...).
+function versionNumber(messages: ChatMessage[], messageId: string) {
+  const assistantIds = messages.filter((m) => m.role === "assistant").map((m) => m.id);
+  return assistantIds.indexOf(messageId) + 1;
 }

@@ -28,6 +28,8 @@ export const SYSTEM_PROMPT = dedent`
 
   - React 18 with TypeScript.
   - Tailwind CSS utility classes for ALL styling (Tailwind is preloaded; no CSS files).
+  - Dark mode uses Tailwind's \`darkMode: "class"\`: put the \`dark\` class on a wrapper
+    element (e.g. toggled with state) and use \`dark:\` variants.
   - Only these npm packages, imported from their root name:
   ${allowedStack}
 

@@ -14,6 +14,39 @@ import { extractCodeFiles, type CodeFile } from "@/lib/code-blocks";
 import { hasGenerationClaim } from "@/lib/generation-claims";
 
 const MAX_REPLY_CHARS = 200_000;
+const MAX_MESSAGE_CHARS = 5000; // ten sam limit co dla pierwszego promptu
+
+// Krok 8: kolejna wiadomość użytkownika w istniejącym czacie ("dodaj tryb ciemny").
+// Po zapisie refresh() renderuje stronę od nowa. Ostatnia wiadomość jest wtedy
+// od użytkownika, więc chat-client sam rusza po odpowiedź, tą samą drogą co
+// przy pierwszym prompcie. Nie trzeba nowego mechanizmu streamingu.
+export async function createMessage(chatId: string, text: string) {
+  if (typeof chatId !== "string" || typeof text !== "string") {
+    throw new Error("Nieprawidłowe dane");
+  }
+  const content = text.trim();
+  if (!content || content.length > MAX_MESSAGE_CHARS) {
+    throw new Error("Nieprawidłowa długość wiadomości");
+  }
+
+  const lastMessage = await prisma.message.findFirst({
+    where: { chatId },
+    orderBy: { position: "desc" },
+    select: { role: true, position: true },
+  });
+  if (!lastMessage) throw new Error("Nie ma takiego czatu");
+  // Rozmowa musi iść na zmianę: użytkownik, AI, użytkownik, AI...
+  // Gdy ostatnia jest od użytkownika, odpowiedź jeszcze powstaje (albo padła
+  // i czeka na "Spróbuj ponownie"). Druga wiadomość z rzędu zgubiłaby pierwszą.
+  if (lastMessage.role === "user") {
+    throw new Error("Poczekaj na odpowiedź na poprzednią wiadomość");
+  }
+
+  await prisma.message.create({
+    data: { chatId, role: "user", content, position: lastMessage.position + 1 },
+  });
+  refresh();
+}
 
 // Zapisuje odpowiedź AI, gdy stream w przeglądarce się skończy.
 export async function saveAssistantMessage(chatId: string, text: string) {

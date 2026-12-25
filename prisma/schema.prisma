@@ -35,5 +35,9 @@ model Message {
   chat      Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade) // usunięcie czatu usuwa jego wiadomości
   createdAt DateTime @default(now())
 
-  @@index([chatId]) // szybkie "daj wszystkie wiadomości czatu X"
+  // Dwie wiadomości nie mogą mieć tej samej pozycji w jednym czacie.
+  // Chroni przed wyścigiem: dwa równoczesne zapisy (np. dwie karty) czytają tę samą
+  // "ostatnią pozycję" i oba chcą zapisać position + 1. Baza wpuści tylko jeden.
+  // Unikalny indeks na (chatId, position) zastępuje też zwykły indeks na chatId.
+  @@unique([chatId, position]) // szybkie "daj wszystkie wiadomości czatu X"
 }

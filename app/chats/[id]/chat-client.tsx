@@ -6,12 +6,12 @@
 //   page.tsx (serwer)        czyta czat z bazy → przekazuje go tu jako props
 //   chat-client.tsx (klient) streaming, stan, interakcje
 import dynamic from "next/dynamic";
-import { startTransition, useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState, useTransition } from "react";
 import { ChatCompletionStream } from "together-ai/lib/ChatCompletionStream";
 import { extractCodeFiles, extractProse, type CodeFile } from "@/lib/code-blocks";
 import { forgetOpenRouterKey, getOpenRouterKey, saveOpenRouterKey } from "@/lib/openrouter-key";
 import { ReplyError, requestReplyStream, useStreamContext } from "../../providers";
-import { saveAssistantMessage } from "./actions";
+import { createMessage, saveAssistantMessage } from "./actions";
 
 // Sandpack dotyka window/document już przy imporcie, więc ładujemy go tylko
 // w przeglądarce (ssr: false) i w osobnym pliku JS, żeby nie spowalniał startu strony.
@@ -50,6 +50,7 @@ export default function ChatClient({ chat }: { chat: Chat }) {
   const [attempt, setAttempt] = useState(0);
   const startedRef = useRef<string | null>(null);
   const codeBoxRef = useRef<HTMLPreElement>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
 
   const lastMessage = chat.messages.at(-1);
   // Odpowiedź jest potrzebna, gdy ostatnie słowo należy do użytkownika.
@@ -134,6 +135,11 @@ export default function ChatClient({ chat }: { chat: Chat }) {
     codeBoxRef.current?.scrollTo({ top: codeBoxRef.current.scrollHeight });
   }, [streamText]);
 
+  // Rozmowa przewija się na dół, gdy przybywa wiadomości albo zmienia się stan.
+  useEffect(() => {
+    chatScrollRef.current?.scrollTo({ top: chatScrollRef.current.scrollHeight, behavior: "smooth" });
+  }, [chat.messages.length, status, needsKey]);
+
   const finishedFiles = extractCodeFiles(streamText);
   const assistantMessages = chat.messages.filter((m) => m.role === "assistant");
   const shownVersion =
@@ -142,93 +148,105 @@ export default function ChatClient({ chat }: { chat: Chat }) {
   return (
     // Dwie kolumny: czat po lewej, panel aplikacji po prawej (od ekranów lg).
     <main className="grid h-dvh grid-cols-1 gap-4 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <div className="flex min-h-0 flex-col overflow-y-auto pr-1">
-        <a href="/" className="text-sm text-blue-600 hover:underline">
-          ← Nowa aplikacja
-        </a>
-        <h1 className="mt-4 text-2xl font-bold">{chat.title}</h1>
-        <p className="mt-1 text-sm text-gray-500">
-          Model: {chat.model}
-          {isOpenRouter && " · OpenRouter (Twój klucz)"}
-        </p>
+      {/* Lewa kolumna: przewijana rozmowa + pole wiadomości przyklejone na dole. */}
+      <div className="flex min-h-0 flex-col">
+        <div ref={chatScrollRef} className="min-h-0 flex-1 overflow-y-auto pr-1">
+          <a href="/" className="text-sm text-blue-600 hover:underline">
+            ← Nowa aplikacja
+          </a>
+          <h1 className="mt-4 text-2xl font-bold">{chat.title}</h1>
+          <p className="mt-1 text-sm text-gray-500">
+            Model: {chat.model}
+            {isOpenRouter && " · OpenRouter (Twój klucz)"}
+          </p>
 
-        <ol className="mt-8 space-y-4">
-          {chat.messages
-            .filter((m) => m.role !== "system") // prompt systemowy to kulisy
-            .map((m) =>
-              m.role === "user" ? (
-                <li key={m.id} className="ml-auto max-w-[80%]">
-                  <div className="whitespace-pre-wrap rounded-xl bg-blue-600 p-4 text-sm text-white">
-                    {m.content}
-                  </div>
-                </li>
-              ) : (
-                <li key={m.id} className="rounded-xl border bg-white p-4 text-sm">
-                  <p>{extractProse(m.content)}</p>
-                  {/* Każda odpowiedź AI = nowa wersja aplikacji. Klik = pokaż ją w panelu. */}
-                  <button
-                    onClick={() => setSelectedId(m.id)}
-                    className={`mt-3 rounded-lg px-3 py-1.5 text-left text-xs ${
-                      shownVersion?.id === m.id
-                        ? "bg-blue-100 text-blue-800 ring-1 ring-blue-300"
-                        : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                    }`}
-                  >
-                    Wersja {versionNumber(chat.messages, m.id)} ·{" "}
-                    {((m.files as CodeFile[] | null) ?? []).map((f) => f.path).join(", ")}
-                  </button>
-                </li>
-              ),
-            )}
-        </ol>
-
-        {status !== "idle" && (
-          <section className="mt-4 rounded-xl border bg-white p-4">
-            <div className="flex items-center gap-2 text-sm">
-              {status === "streaming" && (
-                <span className="h-2 w-2 animate-pulse rounded-full bg-blue-600" />
+          <ol className="mt-8 space-y-4">
+            {chat.messages
+              .filter((m) => m.role !== "system") // prompt systemowy to kulisy
+              .map((m) =>
+                m.role === "user" ? (
+                  <li key={m.id} className="ml-auto max-w-[80%]">
+                    <div className="whitespace-pre-wrap rounded-xl bg-blue-600 p-4 text-sm text-white">
+                      {m.content}
+                    </div>
+                  </li>
+                ) : (
+                  <li key={m.id} className="rounded-xl border bg-white p-4 text-sm">
+                    <p>{extractProse(m.content)}</p>
+                    {/* Każda odpowiedź AI = nowa wersja aplikacji. Klik = pokaż ją w panelu. */}
+                    <button
+                      onClick={() => setSelectedId(m.id)}
+                      className={`mt-3 rounded-lg px-3 py-1.5 text-left text-xs ${
+                        shownVersion?.id === m.id
+                          ? "bg-blue-100 text-blue-800 ring-1 ring-blue-300"
+                          : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                      }`}
+                    >
+                      Wersja {versionNumber(chat.messages, m.id)} ·{" "}
+                      {((m.files as CodeFile[] | null) ?? []).map((f) => f.path).join(", ")}
+                    </button>
+                  </li>
+                ),
               )}
-              <span className="font-medium">
-                {status === "streaming" && "AI pisze kod..."}
-                {status === "saving" && "Zapisuję wersję..."}
-                {status === "error" && "Błąd"}
-              </span>
-              <span className="text-gray-400">· {streamText.length} znaków</span>
-            </div>
+          </ol>
 
-            {extractProse(streamText) && (
-              <p className="mt-3 text-sm">{extractProse(streamText)}</p>
-            )}
+          {status !== "idle" && (
+            <section className="mt-4 rounded-xl border bg-white p-4">
+              <div className="flex items-center gap-2 text-sm">
+                {status === "streaming" && (
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-blue-600" />
+                )}
+                <span className="font-medium">
+                  {status === "streaming" && "AI pisze kod..."}
+                  {status === "saving" && "Zapisuję wersję..."}
+                  {status === "error" && "Błąd"}
+                </span>
+                <span className="text-gray-400">· {streamText.length} znaków</span>
+              </div>
 
-            {finishedFiles.length > 0 && (
-              <p className="mt-3 text-xs text-gray-500">
-                Gotowe pliki: {finishedFiles.map((f) => f.path).join(", ")}
-              </p>
-            )}
+              {extractProse(streamText) && (
+                <p className="mt-3 text-sm">{extractProse(streamText)}</p>
+              )}
 
-            {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
-            {status === "error" && (
-              // Serwer zwalnia zgłoszenie po nieudanym starcie, więc można ponowić.
-              <button
-                onClick={() => setAttempt((a) => a + 1)}
-                className="mt-3 rounded-lg bg-gray-900 px-3 py-1.5 text-xs text-white hover:bg-gray-700"
-              >
-                Spróbuj ponownie
-              </button>
-            )}
-          </section>
-        )}
+              {finishedFiles.length > 0 && (
+                <p className="mt-3 text-xs text-gray-500">
+                  Gotowe pliki: {finishedFiles.map((f) => f.path).join(", ")}
+                </p>
+              )}
 
-        {needsKey && (
-          <KeyPrompt
-            error={error}
-            onSubmit={(key, remember) => {
-              saveOpenRouterKey(key, remember);
-              setNeedsKey(false);
-              setAttempt((a) => a + 1);
-            }}
-          />
-        )}
+              {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+              {status === "error" && (
+                // Serwer zwalnia zgłoszenie po nieudanym starcie, więc można ponowić.
+                <button
+                  onClick={() => setAttempt((a) => a + 1)}
+                  className="mt-3 rounded-lg bg-gray-900 px-3 py-1.5 text-xs text-white hover:bg-gray-700"
+                >
+                  Spróbuj ponownie
+                </button>
+              )}
+            </section>
+          )}
+
+          {needsKey && (
+            <KeyPrompt
+              error={error}
+              onSubmit={(key, remember) => {
+                saveOpenRouterKey(key, remember);
+                setNeedsKey(false);
+                setAttempt((a) => a + 1);
+              }}
+            />
+          )}
+        </div>
+
+        <ChatBox
+          // Pisać można tylko, gdy AI skończyło (rozmowa idzie na zmianę).
+          disabled={needsReply || status !== "idle"}
+          onSend={async (text) => {
+            await createMessage(chat.id, text);
+            setSelectedId(null); // po nowej odpowiedzi pokaż najnowszą wersję
+          }}
+        />
       </div>
 
       {/* Prawa kolumna. Podczas pisania widać surowy kod na żywo; Sandpack
@@ -250,6 +268,69 @@ export default function ChatClient({ chat }: { chat: Chat }) {
         )}
       </div>
     </main>
+  );
+}
+
+// Krok 8: pole na kolejną wiadomość ("zmień kolor na zielony", "dodaj wykres").
+// useTransition daje isPending: true, dopóki akcja i odświeżenie strony trwają.
+function ChatBox({
+  disabled,
+  onSend,
+}: {
+  disabled: boolean;
+  onSend: (text: string) => Promise<void>;
+}) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [isPending, startSending] = useTransition();
+  const blocked = disabled || isPending;
+
+  function send() {
+    const value = text.trim();
+    if (!value || blocked) return;
+    setError(null);
+    startSending(async () => {
+      try {
+        await onSend(value);
+        setText("");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Nie udało się wysłać");
+      }
+    });
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+      className="mt-3 rounded-xl border border-gray-300 bg-white p-2 shadow-sm focus-within:border-blue-500"
+    >
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            send();
+          }
+        }}
+        rows={2}
+        maxLength={5000}
+        placeholder={disabled ? "Poczekaj, AI jeszcze pisze..." : "Co zmienić? Np. dodaj tryb ciemny"}
+        className="w-full resize-none p-2 text-sm outline-none"
+      />
+      <div className="flex items-center justify-between gap-2">
+        <p className="px-2 text-xs text-red-600">{error}</p>
+        <button
+          disabled={blocked || !text.trim()}
+          className="rounded-lg bg-blue-600 px-4 py-1.5 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
+        >
+          {isPending ? "Wysyłam..." : "Wyślij"}
+        </button>
+      </div>
+    </form>
   );
 }
 

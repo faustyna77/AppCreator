@@ -41,7 +41,7 @@ export default function CodeViewer({ files }: { files: CodeFile[] }) {
         // Szablon react-ts daje gotowe /index.tsx, które importuje ./App
         // i renderuje go w <div id="root">. My podmieniamy tylko App i resztę plików.
         template="react-ts"
-        files={toSandpackFiles(files)}
+        files={{ ...toSandpackFiles(files), "/index.tsx": { code: ENTRY, hidden: true } }}
         customSetup={{ dependencies: PREVIEW_DEPENDENCIES }}
         options={{
           // Tailwind z CDN: skrypt skanuje klasy w DOM i generuje CSS w locie.
@@ -70,6 +70,25 @@ export default function CodeViewer({ files }: { files: CodeFile[] }) {
     </div>
   );
 }
+
+// Plik startowy aplikacji (zastępuje /index.tsx z szablonu react-ts).
+// Najpierw ustawia Tailwinda, potem renderuje <App />.
+// darkMode "class": tryb ciemny włącza klasa "dark" na elemencie-rodzicu. Tak
+// robią to modele (przełącznik w aplikacji). Domyślne "media" słuchałoby tylko
+// ustawień systemu i przełącznik by nie działał. Prompt mówi o tym modelowi.
+// (Skrypty w <head> własnego index.html bundler Sandpacka pomija, dlatego tu.)
+const ENTRY = `import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App";
+
+(window as any).tailwind.config = { darkMode: "class" };
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);
+`;
 
 // Nasze ścieżki to "src/App.tsx", "src/components/Header.tsx".
 // W szablonie react-ts kod leży w katalogu głównym ("/App.tsx"), więc

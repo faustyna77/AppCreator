@@ -119,7 +119,8 @@ export default function ChatClient({
             // podglądu streamu pojawią się na ekranie naraz, bez mrugnięcia.
             startTransition(async () => {
               try {
-                await saveAssistantMessage(chat.id, fullText);
+                const result = await saveAssistantMessage(chat.id, fullText);
+                if (result.error) throw new Error(result.error);
                 startTransition(() => {
                   setStreamText("");
                   setStatus("idle");
@@ -269,7 +270,8 @@ export default function ChatClient({
           // Pisać można tylko, gdy AI skończyło (rozmowa idzie na zmianę).
           disabled={needsReply || status !== "idle"}
           onSend={async (text) => {
-            await createMessage(chat.id, text);
+            const result = await createMessage(chat.id, text);
+            if (result.error) throw new Error(result.error);
             setSelectedId(null); // po nowej odpowiedzi pokaż najnowszą wersję
           }}
         />

@@ -74,3 +74,18 @@ je jako Sensitive, ustaw im datę ważności i unieważnij, jeśli podejrzewasz 
 | `isSafeSourcePath` | `src/App.tsx`, `src/components/A.tsx` przechodzą; `package.json`, `../x.ts`, `src/../package.json`, `/etc/passwd`, `src/a.sh` odrzucone |
 | szablon + wersja 2 licznika wody → `npm install && npm run build` | build w 3,1 s, klasy `dark:` w CSS |
 | zbudowana strona w przeglądarce | przełącznik trybu działa, licznik liczy, brak błędów |
+
+## Poprawki po pierwszym teście na produkcji
+
+- **Ukryte komunikaty błędów.** W produkcji Next.js nie pokazuje przeglądarce
+  treści wyjątków z server actions (mogłyby zawierać np. tokeny). Lokalnie widać
+  je normalnie, więc problem wyszedł dopiero na Vercelu. Teraz akcje zwracają
+  `{ error }` dla błędów przeznaczonych dla użytkownika (`UserError`,
+  `lib/action-result.ts`). Inne błędy idą do logów, a użytkownik widzi ogólny komunikat.
+  Dotyczy też `createMessage` i `saveAssistantMessage` z kroków 6 i 8.
+- **Region funkcji.** Funkcje działały we Frankfurcie (`fra1`), a baza Neon i
+  Together są w USA, więc każde zapytanie do bazy leciało przez Atlantyk.
+  `vercel.json` ustawia `regions: ["iad1"]`, ten sam region co baza.
+- **Token GitHuba bez uprawnień.** `POST /user/repos` zwrócił 403 „Resource not
+  accessible by personal access token”. Fine-grained token musi mieć
+  „All repositories” i „Administration: Read and write”.

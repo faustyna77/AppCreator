@@ -65,7 +65,8 @@ export default function PublishBar({
     setState(null);
     startPublishing(async () => {
       try {
-        await publishVersion(chatId, versionId, accessCode);
+        const result = await publishVersion(chatId, versionId, accessCode);
+        if (result.error) throw new Error(result.error);
         if (withCode) saveAccessCode(withCode, true);
         setAskCode(false);
       } catch (err) {

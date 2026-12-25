@@ -11,28 +11,58 @@
 // Publikacja działa na koncie WŁAŚCICIELKI aplikacji (jej tokeny), więc wymaga
 // kodu dostępu, tak jak modele Together.
 import { refresh } from "next/cache";
+import { asResult, UserError } from "@/lib/action-result";
 import { headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { accessCodeProblem } from "@/lib/access";
 import type { CodeFile } from "@/lib/code-blocks";
 import { buildProjectFiles, projectNameFor } from "@/lib/publish/template";
-import { commitFiles, ensureRepo } from "@/lib/publish/github";
+import { commitFiles, ensureRepo, GitHubError } from "@/lib/publish/github";
 import {
   deployFiles,
   deploymentState,
   ensureProject,
   productionDomain,
+  VercelError,
   type DeployState,
 } from "@/lib/publish/vercel";
 
 export async function publishVersion(chatId: string, messageId: string, accessCode: string | null) {
+  return asResult(async () => {
+    try {
+      await publishVersionImpl(chatId, messageId, accessCode);
+    } catch (err) {
+      // Błędy GitHuba/Vercela to najczęściej sprawa tokenów: mówimy wprost, co poprawić.
+      // Pełna treść trafia do logów, użytkownik dostaje wskazówkę bez szczegółów API.
+      if (err instanceof GitHubError) {
+        console.error(err);
+        throw new UserError(
+          err.status === 401 || err.status === 403
+            ? "GitHub odrzucił token. Potrzebny: All repositories + Administration i Contents: read & write."
+            : `GitHub zwrócił błąd ${err.status}. Szczegóły w logach Vercela.`,
+        );
+      }
+      if (err instanceof VercelError) {
+        console.error(err);
+        throw new UserError(
+          err.status === 401 || err.status === 403
+            ? "Vercel odrzucił token (VERCEL_TOKEN) albo VERCEL_TEAM_ID jest zły."
+            : `Vercel zwrócił błąd ${err.status}. Szczegóły w logach Vercela.`,
+        );
+      }
+      throw err;
+    }
+  });
+}
+
+async function publishVersionImpl(chatId: string, messageId: string, accessCode: string | null) {
   if (typeof chatId !== "string" || typeof messageId !== "string") {
-    throw new Error("Nieprawidłowe dane");
+    throw new UserError("Nieprawidłowe dane");
   }
   const denied = accessCodeProblem(accessCode);
-  if (denied) throw new Error(denied.message);
+  if (denied) throw new UserError(denied.message);
   if (!process.env.GITHUB_TOKEN || !process.env.VERCEL_TOKEN) {
-    throw new Error("Publikacja nie jest skonfigurowana (brak GITHUB_TOKEN / VERCEL_TOKEN)");
+    throw new UserError("Publikacja nie jest skonfigurowana (brak GITHUB_TOKEN / VERCEL_TOKEN)");
   }
 
   const chat = await prisma.chat.findUnique({ where: { id: chatId } });
@@ -40,7 +70,7 @@ export async function publishVersion(chatId: string, messageId: string, accessCo
     where: { id: messageId, chatId, role: "assistant" },
     select: { id: true, files: true, position: true },
   });
-  if (!chat || !version) throw new Error("Nie ma takiej wersji");
+  if (!chat || !version) throw new UserError("Nie ma takiej wersji");
   const versionNumber =
     (await prisma.message.count({
       where: { chatId, role: "assistant", position: { lte: version.position } },

@@ -12,6 +12,7 @@
     "postinstall": "prisma generate"
   },
   "dependencies": {
+    "@codesandbox/sandpack-react": "2.20.0",
     "@prisma/client": "6",
     "dedent": "^1.7.2",
     "next": "16",

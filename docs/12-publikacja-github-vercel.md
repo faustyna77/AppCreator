@@ -89,3 +89,17 @@ je jako Sensitive, ustaw im datę ważności i unieważnij, jeśli podejrzewasz 
 - **Token GitHuba bez uprawnień.** `POST /user/repos` zwrócił 403 „Resource not
   accessible by personal access token”. Fine-grained token musi mieć
   „All repositories” i „Administration: Read and write”.
+
+## Test na produkcji (po poprawkach)
+
+Czat z licznikiem kliknięć na https://appcreator-chi.vercel.app, przycisk „Opublikuj: Wersja 2”:
+
+| Etap | Wynik |
+|---|---|
+| kliknięcie bez zapamiętanego kodu | pyta o kod |
+| po podaniu kodu (10 s) | prywatne repo `faustyna77/appcreator-prosty-licznik-klikniec-z-duzym-okraglym-vkagvh`, commit „Wersja 2: ...”, projekt Vercel podpięty pod gita |
+| po 41 s | „Wersja 2 online” + link https://appcreator-prosty-licznik-klikniec.vercel.app |
+| strona online | działa, przycisk zielony (gradient z wersji 2) |
+
+Vercel sam skrócił domenę projektu (długie nazwy dostają krótszy alias), dlatego
+adres bierzemy z API (`productionDomain()`), a nie składamy go z nazwy.

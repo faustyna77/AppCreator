@@ -15,6 +15,7 @@ Każdy krok kończy się czymś, co da się uruchomić i zobaczyć.
 | 5 | Streaming: `/api/get-next-completion-stream-promise` + strona czatu czytająca tokeny na żywo | ReadableStream, przekazanie Promise przez Context | `get-next-completion-stream-promise/route.ts`, `providers.tsx`, `page.client.tsx` |
 | 6 | Parsowanie bloków ```` ```tsx{path=...} ```` i zapis odpowiedzi (server action) | regexy, server actions | `lib/utils.ts`, `actions.ts` |
 | 7 | Panel Code / Preview z Sandpackiem | uruchamianie kodu w iframe | `code-viewer.tsx`, `code-runner.tsx` |
+| 7b | Własny model i klucz API użytkownika przez OpenRouter (nasz dodatek, nie ma go w oryginale) | API zgodne z OpenAI, gdzie trzymać cudze klucze | (brak) |
 | 8 | Rozmowa dalej: kolejne wiadomości, wersje aplikacji | historia jako kontekst LLM | `chat-box.tsx`, `chat-log.tsx` |
 | 9 | "Try to fix": błąd z podglądu wraca do modelu | pętla zwrotna | `lib/chat-auto-fix.ts` |
 | 10 | (opcjonalnie) Własny silnik podglądu na esbuild-wasm | bundlery, import maps | `lib/preview/*`, `code-runner-react.tsx` |

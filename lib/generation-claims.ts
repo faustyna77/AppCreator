@@ -24,3 +24,9 @@ export function claimGeneration(messageId: string): boolean {
 export function hasGenerationClaim(messageId: string): boolean {
   return claims.has(messageId);
 }
+
+// Zwolnienie zgłoszenia, gdy generowanie się NIE udało (np. zły klucz,
+// brak środków, zamknięta karta). Bez tego czat utknąłby na zawsze z 409.
+export function releaseGeneration(messageId: string) {
+  claims.delete(messageId);
+}

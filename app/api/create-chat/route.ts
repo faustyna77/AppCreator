@@ -2,13 +2,13 @@
 // Route Handler: plik route.ts w folderze app/api/... = endpoint backendu.
 // Działa TYLKO na serwerze, więc może używać bazy i klucza API.
 //
-// Wejście:  { prompt: string, model: string }
+// Wejście:  { prompt: string, model: string, provider?: "together" | "openrouter" }
 // Wyjście:  { chatId: string, lastMessageId: string }
 //
 // Odpowiednik app/api/create-chat/route.ts w oryginale (bez zrzutów ekranu,
 // rate limitingu i logowania do Braintrusta).
 import { prisma } from "@/lib/prisma";
-import { resolveModel } from "@/lib/models";
+import { resolveModel, resolveOpenRouterModel } from "@/lib/models";
 import { SYSTEM_PROMPT } from "@/lib/prompts";
 
 const MAX_PROMPT_CHARS = 5000;
@@ -18,7 +18,11 @@ export async function POST(request: Request) {
   //    każdy może wysłać tu dowolne dane, np. przez curl.
   const body = await request.json().catch(() => null);
   const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
-  const model = resolveModel(body?.model);
+  // Klucza OpenRouter tu NIE potrzebujemy i go nie przyjmujemy. Czat zapamiętuje
+  // tylko, z którego dostawcy korzysta. Klucz przyjdzie dopiero przy generowaniu.
+  const provider = body?.provider === "openrouter" ? "openrouter" : "together";
+  const model =
+    provider === "openrouter" ? resolveOpenRouterModel(body?.model) : resolveModel(body?.model);
 
   if (!prompt || prompt.length > MAX_PROMPT_CHARS) {
     return Response.json({ error: "Nieprawidłowy prompt" }, { status: 400 });
@@ -33,6 +37,7 @@ export async function POST(request: Request) {
   //    powstały, nawet gdy później zmienimy lib/prompts.ts.
   const chat = await prisma.chat.create({
     data: {
+      provider,
       model,
       prompt,
       title: makeTitle(prompt),

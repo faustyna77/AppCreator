@@ -18,6 +18,7 @@ export default async function ChatPage({
     select: {
       id: true,
       title: true,
+      provider: true,
       model: true,
       // Wybieramy tylko potrzebne pola: wszystko, co trafia do Client
       // Componentu, jest wysyłane do przeglądarki.

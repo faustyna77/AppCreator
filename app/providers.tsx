@@ -33,15 +33,37 @@ export const useStreamContext = () => useContext(StreamContext);
 
 // Wspólna funkcja: wyślij żądanie o odpowiedź i zwróć Promise streamu.
 // Używa jej formularz (nowy czat) i strona czatu (gdy trzeba zacząć samemu).
-export function requestReplyStream(messageId: string): Promise<ReadableStream> {
+// openRouterKey: tylko dla czatów z własnym modelem. Leci w nagłówku, nie w URL,
+// bo adresy URL lądują w logach serwerów i historii przeglądarki.
+export function requestReplyStream(
+  messageId: string,
+  openRouterKey?: string | null,
+): Promise<ReadableStream> {
   return fetch("/api/stream-reply", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(openRouterKey ? { "X-OpenRouter-Key": openRouterKey } : {}),
+    },
     body: JSON.stringify({ messageId }),
-  }).then((response) => {
+  }).then(async (response) => {
     if (!response.ok || !response.body) {
-      throw new Error(`Generowanie nie wystartowało (HTTP ${response.status})`);
+      // Serwer zwraca czytelny komunikat w treści (np. "Brak środków...").
+      const text = await response.text().catch(() => "");
+      throw new ReplyError(
+        text || `Generowanie nie wystartowało (HTTP ${response.status})`,
+        response.status,
+      );
     }
     return response.body;
   });
+}
+
+export class ReplyError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
 }

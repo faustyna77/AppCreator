@@ -4,9 +4,20 @@
 //
 // Odpowiednik app/(main)/prompt-form.tsx w oryginale.
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { DEFAULT_MODEL, MODELS } from "@/lib/models";
+import { useEffect, useState } from "react";
+import { DEFAULT_MODEL, MODELS, resolveOpenRouterModel } from "@/lib/models";
+import {
+  forgetOpenRouterKey,
+  getOpenRouterKey,
+  getOpenRouterModel,
+  isOpenRouterKeyRemembered,
+  saveOpenRouterKey,
+  saveOpenRouterModel,
+} from "@/lib/openrouter-key";
 import { requestReplyStream, useStreamContext } from "./providers";
+
+// Specjalna wartość w liście modeli: "chcę podać własny model z OpenRouter".
+const CUSTOM = "openrouter";
 
 export default function PromptForm() {
   const router = useRouter();
@@ -15,10 +26,41 @@ export default function PromptForm() {
   const [model, setModel] = useState<string>(DEFAULT_MODEL);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Pola własnego modelu (OpenRouter)
+  const [customModel, setCustomModel] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [remember, setRemember] = useState(false);
+
+  // Schowki przeglądarki istnieją tylko w przeglądarce, a komponent najpierw
+  // renderuje się na serwerze. Dlatego czytamy je w useEffect, który działa
+  // dopiero w przeglądarce, po pierwszym renderze.
+  useEffect(() => {
+    setCustomModel(getOpenRouterModel());
+    setApiKey(getOpenRouterKey() ?? "");
+    setRemember(isOpenRouterKeyRemembered());
+  }, []);
+
+  const isCustom = model === CUSTOM;
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault(); // bez tego przeglądarka przeładowałaby stronę
     if (!prompt.trim() || isLoading) return;
+
+    let key: string | null = null;
+    if (isCustom) {
+      // Sprawdzamy w przeglądarce dla wygody; serwer i tak sprawdzi jeszcze raz.
+      if (!resolveOpenRouterModel(customModel.trim())) {
+        setError("Podaj identyfikator modelu w formacie autor/nazwa, np. qwen/qwen3-coder");
+        return;
+      }
+      key = apiKey.trim();
+      if (!key) {
+        setError("Podaj klucz API OpenRouter");
+        return;
+      }
+      saveOpenRouterModel(customModel.trim());
+      saveOpenRouterKey(key, remember);
+    }
 
     setIsLoading(true);
     setError(null);
@@ -28,7 +70,12 @@ export default function PromptForm() {
       const response = await fetch("/api/create-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, model }),
+        // Klucz OpenRouter NIE leci tutaj: tworzenie czatu go nie potrzebuje.
+        body: JSON.stringify(
+          isCustom
+            ? { prompt, provider: "openrouter", model: customModel.trim() }
+            : { prompt, provider: "together", model },
+        ),
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
@@ -39,10 +86,12 @@ export default function PromptForm() {
       // Trik z oryginału: zamawiamy odpowiedź AI JUŻ TERAZ, bez await.
       // Model zaczyna pisać w trakcie przechodzenia na stronę czatu,
       // a ta odbierze gotowy Promise ze wspólnego Contextu (providers.tsx).
-      setPending({
-        messageId: lastMessageId,
-        promise: requestReplyStream(lastMessageId),
-      });
+      const promise = requestReplyStream(lastMessageId, key);
+      // Jeśli żądanie padnie, zanim strona czatu podepnie swoje .catch (np. zły
+      // klucz odrzucony w 0,3 s), przeglądarka zgłosiłaby "unhandledRejection".
+      // Pusty catch oznacza Promise jako obsłużony. Strona czatu i tak dostanie błąd.
+      promise.catch(() => {});
+      setPending({ messageId: lastMessageId, promise });
 
       // Nawigacja do strony czatu bez przeładowania całej strony.
       router.push(`/chats/${chatId}`);
@@ -80,6 +129,7 @@ export default function PromptForm() {
               {m.label}
             </option>
           ))}
+          <option value={CUSTOM}>Własny model (OpenRouter)…</option>
         </select>
         <button
           type="submit"
@@ -89,6 +139,70 @@ export default function PromptForm() {
           {isLoading ? "Tworzę czat..." : "Generuj"}
         </button>
       </div>
+
+      {isCustom && (
+        <fieldset className="mt-3 space-y-3 rounded-xl border border-gray-200 bg-white p-4 text-sm">
+          <legend className="px-1 font-medium">Własny model z OpenRouter</legend>
+          <label className="block">
+            <span className="text-gray-600">Identyfikator modelu</span>
+            <input
+              value={customModel}
+              onChange={(e) => setCustomModel(e.target.value)}
+              placeholder="np. qwen/qwen3-coder"
+              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-mono outline-none focus:border-blue-500"
+            />
+            <span className="mt-1 block text-xs text-gray-400">
+              Skopiuj go ze strony modelu na{" "}
+              <a href="https://openrouter.ai/models" target="_blank" rel="noreferrer" className="underline">
+                openrouter.ai/models
+              </a>
+              .
+            </span>
+          </label>
+          <label className="block">
+            <span className="text-gray-600">Klucz API</span>
+            <input
+              type="password"
+              autoComplete="off"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="sk-or-v1-..."
+              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-mono outline-none focus:border-blue-500"
+            />
+            <span className="mt-1 block text-xs text-gray-400">
+              Utworzysz go na{" "}
+              <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer" className="underline">
+                openrouter.ai/settings/keys
+              </a>
+              . Koszty idą z Twojego konta OpenRouter. Klucz zostaje w tej przeglądarce i nie
+              zapisujemy go na serwerze.
+            </span>
+          </label>
+          <div className="flex items-center justify-between">
+            <label className="flex items-center gap-2 text-gray-600">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+              />
+              Zapamiętaj klucz na tym urządzeniu
+            </label>
+            {apiKey && (
+              <button
+                type="button"
+                onClick={() => {
+                  forgetOpenRouterKey();
+                  setApiKey("");
+                  setRemember(false);
+                }}
+                className="text-xs text-red-600 hover:underline"
+              >
+                Usuń zapisany klucz
+              </button>
+            )}
+          </div>
+        </fieldset>
+      )}
 
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
     </form>

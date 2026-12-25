@@ -13,7 +13,8 @@ datasource db {
 // Jedna rozmowa = jedna aplikacja rozwijana w wielu wersjach.
 model Chat {
   id        String    @id @default(nanoid(16)) // losowe ID, trafia do URL /chats/<id>
-  model     String // którego modelu AI używa ten czat
+  provider  String    @default("together") // "together" (nasz klucz) albo "openrouter" (klucz użytkownika)
+  model     String // którego modelu AI używa ten czat, np. "zai-org/GLM-5.3"
   prompt    String // pierwszy prompt użytkownika
   title     String
   messages  Message[] // relacja 1 → wiele (tylko po stronie Prismy, bez kolumny w tabeli)

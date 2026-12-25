@@ -9,7 +9,8 @@ import dynamic from "next/dynamic";
 import { startTransition, useEffect, useRef, useState } from "react";
 import { ChatCompletionStream } from "together-ai/lib/ChatCompletionStream";
 import { extractCodeFiles, extractProse, type CodeFile } from "@/lib/code-blocks";
-import { requestReplyStream, useStreamContext } from "../../providers";
+import { forgetOpenRouterKey, getOpenRouterKey, saveOpenRouterKey } from "@/lib/openrouter-key";
+import { ReplyError, requestReplyStream, useStreamContext } from "../../providers";
 import { saveAssistantMessage } from "./actions";
 
 // Sandpack dotyka window/document już przy imporcie, więc ładujemy go tylko
@@ -26,7 +27,13 @@ type ChatMessage = {
   position: number;
   files: unknown; // JSON z bazy; dla odpowiedzi AI to CodeFile[]
 };
-type Chat = { id: string; title: string; model: string; messages: ChatMessage[] };
+type Chat = {
+  id: string;
+  title: string;
+  provider: string;
+  model: string;
+  messages: ChatMessage[];
+};
 
 export default function ChatClient({ chat }: { chat: Chat }) {
   const { pending, setPending } = useStreamContext();
@@ -35,7 +42,13 @@ export default function ChatClient({ chat }: { chat: Chat }) {
   const [error, setError] = useState<string | null>(null);
   // Która wersja jest w panelu. null = najnowsza (domyślnie, także po zapisie nowej).
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const startedRef = useRef(false);
+  // Czat z własnym modelem potrzebuje klucza użytkownika z przeglądarki.
+  const isOpenRouter = chat.provider === "openrouter";
+  const [needsKey, setNeedsKey] = useState(false);
+  // Licznik prób: zwiększenie go uruchamia efekt generowania jeszcze raz
+  // (po podaniu klucza albo kliknięciu "Spróbuj ponownie").
+  const [attempt, setAttempt] = useState(0);
+  const startedRef = useRef<string | null>(null);
   const codeBoxRef = useRef<HTMLPreElement>(null);
 
   const lastMessage = chat.messages.at(-1);
@@ -45,16 +58,27 @@ export default function ChatClient({ chat }: { chat: Chat }) {
   useEffect(() => {
     // useRef przetrwa ponowne uruchomienie efektu. W trybie dev React celowo
     // odpala efekty dwa razy (Strict Mode), a my chcemy JEDNO generowanie.
-    if (!needsReply || !lastMessage || startedRef.current) return;
-    startedRef.current = true;
+    // Ref pamięta, którą próbę już uruchomiliśmy ("idWiadomości:numerPróby").
+    const attemptId = `${lastMessage?.id}:${attempt}`;
+    if (!needsReply || !lastMessage || startedRef.current === attemptId) return;
+    startedRef.current = attemptId;
 
     // Promise od formularza (trik z providers.tsx) albo, np. po odświeżeniu
     // strony, nowe żądanie wysłane stąd.
-    const promise =
-      pending?.messageId === lastMessage.id
-        ? pending.promise
-        : requestReplyStream(lastMessage.id);
+    let promise: Promise<ReadableStream>;
+    if (pending?.messageId === lastMessage.id) {
+      promise = pending.promise;
+    } else {
+      const key = isOpenRouter ? getOpenRouterKey() : null;
+      if (isOpenRouter && !key) {
+        // Np. inna przeglądarka albo zamknięta karta: klucza nie ma, pytamy o niego.
+        setNeedsKey(true);
+        return;
+      }
+      promise = requestReplyStream(lastMessage.id, key);
+    }
     setPending(null);
+    setError(null);
     setStatus("streaming");
 
     promise
@@ -94,9 +118,16 @@ export default function ChatClient({ chat }: { chat: Chat }) {
       })
       .catch((err: Error) => {
         setError(err.message);
-        setStatus("error");
+        // 401 przy czacie OpenRouter = brak klucza albo klucz odrzucony.
+        if (isOpenRouter && err instanceof ReplyError && err.status === 401) {
+          forgetOpenRouterKey(); // odrzucony klucz nie ma sensu trzymać ani wysyłać ponownie
+          setNeedsKey(true);
+          setStatus("idle");
+        } else {
+          setStatus("error");
+        }
       });
-  }, [needsReply, lastMessage, pending, setPending, chat.id]);
+  }, [needsReply, lastMessage, pending, setPending, chat.id, isOpenRouter, attempt]);
 
   // Przewijanie kodu na dół w miarę, jak przybywa tekstu.
   useEffect(() => {
@@ -116,7 +147,10 @@ export default function ChatClient({ chat }: { chat: Chat }) {
           ← Nowa aplikacja
         </a>
         <h1 className="mt-4 text-2xl font-bold">{chat.title}</h1>
-        <p className="mt-1 text-sm text-gray-500">Model: {chat.model}</p>
+        <p className="mt-1 text-sm text-gray-500">
+          Model: {chat.model}
+          {isOpenRouter && " · OpenRouter (Twój klucz)"}
+        </p>
 
         <ol className="mt-8 space-y-4">
           {chat.messages
@@ -173,7 +207,27 @@ export default function ChatClient({ chat }: { chat: Chat }) {
             )}
 
             {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+            {status === "error" && (
+              // Serwer zwalnia zgłoszenie po nieudanym starcie, więc można ponowić.
+              <button
+                onClick={() => setAttempt((a) => a + 1)}
+                className="mt-3 rounded-lg bg-gray-900 px-3 py-1.5 text-xs text-white hover:bg-gray-700"
+              >
+                Spróbuj ponownie
+              </button>
+            )}
           </section>
+        )}
+
+        {needsKey && (
+          <KeyPrompt
+            error={error}
+            onSubmit={(key, remember) => {
+              saveOpenRouterKey(key, remember);
+              setNeedsKey(false);
+              setAttempt((a) => a + 1);
+            }}
+          />
         )}
       </div>
 
@@ -196,6 +250,47 @@ export default function ChatClient({ chat }: { chat: Chat }) {
         )}
       </div>
     </main>
+  );
+}
+
+// Mini-formularz klucza, gdy czat z OpenRouter nie ma go w tej przeglądarce.
+function KeyPrompt({
+  error,
+  onSubmit,
+}: {
+  error: string | null;
+  onSubmit: (key: string, remember: boolean) => void;
+}) {
+  const [key, setKey] = useState("");
+  const [remember, setRemember] = useState(false);
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (key.trim()) onSubmit(key.trim(), remember);
+      }}
+      className="mt-4 space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm"
+    >
+      <p className="font-medium">Ten czat używa Twojego modelu z OpenRouter. Podaj klucz API.</p>
+      {error && <p className="text-red-600">{error}</p>}
+      <input
+        type="password"
+        autoComplete="off"
+        value={key}
+        onChange={(e) => setKey(e.target.value)}
+        placeholder="sk-or-v1-..."
+        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-mono outline-none focus:border-blue-500"
+      />
+      <div className="flex items-center justify-between">
+        <label className="flex items-center gap-2 text-gray-600">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          Zapamiętaj na tym urządzeniu
+        </label>
+        <button className="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700">
+          Generuj
+        </button>
+      </div>
+    </form>
   );
 }
 

@@ -22,6 +22,15 @@ model Chat {
   title     String
   messages  Message[] // relacja 1 → wiele (tylko po stronie Prismy, bez kolumny w tabeli)
   createdAt DateTime  @default(now())
+
+  // Publikacja (GitHub + Vercel). Puste, dopóki nikt nie kliknie "Opublikuj".
+  publishedRepo         String? // np. "faustyna77/appcreator-licznik-wody-q0eayo"
+  vercelProjectId       String?
+  publishedUrl          String? // publiczny adres, np. https://...vercel.app
+  publishedMessageId    String? // która wersja (wiadomość AI) jest opublikowana
+  publishedCommitSha    String? // commit tej publikacji (po nim szukamy wdrożenia)
+  publishedDeploymentId String? // tylko przy wdrożeniu z plików (bez gita)
+  publishedAt           DateTime?
 }
 
 // Wiadomość w czacie. role:

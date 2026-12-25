@@ -18,16 +18,22 @@ export function isAccessCodeRequired() {
 
 /** null = w porządku; inaczej odpowiedź z błędem do zwrócenia. */
 export function checkAccessCode(request: Request): Response | null {
+  const problem = accessCodeProblem(request.headers.get(ACCESS_CODE_HEADER));
+  if (!problem) return null;
+  return new Response(problem.message, { status: problem.status });
+}
+
+// Wersja dla server actions (tam nie ma nagłówków żądania, kod przychodzi jako argument).
+export function accessCodeProblem(given: unknown): { status: 401 | 403; message: string } | null {
   const expected = process.env.ACCESS_CODE;
   if (!expected) return null;
-  const given = request.headers.get(ACCESS_CODE_HEADER) ?? "";
-  if (!given) return new Response("Podaj kod dostępu", { status: 401 });
+  if (typeof given !== "string" || !given) return { status: 401, message: "Podaj kod dostępu" };
   // timingSafeEqual porównuje w stałym czasie. Zwykłe === kończy na pierwszej
   // różnicy, więc po czasie odpowiedzi dałoby się zgadywać kod znak po znaku.
   const a = Buffer.from(given);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) {
-    return new Response("Nieprawidłowy kod dostępu", { status: 403 });
+    return { status: 403, message: "Nieprawidłowy kod dostępu" };
   }
   return null;
 }

@@ -19,6 +19,7 @@ import {
 } from "@/lib/browser-secrets";
 import { ReplyError, requestReplyStream, useStreamContext } from "../../providers";
 import { createMessage, saveAssistantMessage } from "./actions";
+import PublishBar, { type PublishInfo } from "./publish-bar";
 
 // Sandpack dotyka window/document już przy imporcie, więc ładujemy go tylko
 // w przeglądarce (ssr: false) i w osobnym pliku JS, żeby nie spowalniał startu strony.
@@ -40,14 +41,16 @@ type Chat = {
   provider: string;
   model: string;
   messages: ChatMessage[];
-};
+} & PublishInfo;
 
 export default function ChatClient({
   chat,
   accessCodeRequired,
+  publishEnabled,
 }: {
   chat: Chat;
   accessCodeRequired: boolean; // czy nasze modele Together wymagają kodu (krok 11)
+  publishEnabled: boolean; // czy serwer ma tokeny GitHub i Vercel
 }) {
   const { pending, setPending } = useStreamContext();
   const [streamText, setStreamText] = useState("");
@@ -284,8 +287,26 @@ export default function ChatClient({
             {streamText || "Czekam na pierwszy fragment..."}
           </pre>
         ) : shownVersion ? (
-          // key: inna wersja = świeży Sandpack, bez resztek stanu poprzedniej.
-          <CodeViewer key={shownVersion.id} files={(shownVersion.files as CodeFile[]) ?? []} />
+          <div className="flex h-full flex-col">
+            {publishEnabled && (
+              <PublishBar
+                chatId={chat.id}
+                versionId={shownVersion.id}
+                versionLabel={`Wersja ${versionNumber(chat.messages, shownVersion.id)}`}
+                publishedLabel={
+                  chat.publishedMessageId
+                    ? `Wersja ${versionNumber(chat.messages, chat.publishedMessageId)} online`
+                    : null
+                }
+                info={chat}
+                accessCodeRequired={accessCodeRequired}
+              />
+            )}
+            <div className="min-h-0 flex-1">
+              {/* key: inna wersja = świeży Sandpack, bez resztek stanu poprzedniej. */}
+              <CodeViewer key={shownVersion.id} files={(shownVersion.files as CodeFile[]) ?? []} />
+            </div>
+          </div>
         ) : (
           <PanelPlaceholder text="Tu pojawi się aplikacja." />
         )}

@@ -21,6 +21,10 @@ export default async function ChatPage({
       title: true,
       provider: true,
       model: true,
+      publishedUrl: true,
+      publishedRepo: true,
+      publishedMessageId: true,
+      publishedAt: true,
       // Wybieramy tylko potrzebne pola: wszystko, co trafia do Client
       // Componentu, jest wysyłane do przeglądarki.
       messages: {
@@ -31,5 +35,12 @@ export default async function ChatPage({
   });
   if (!chat) notFound(); // nieistniejący czat → strona 404
 
-  return <ChatClient chat={chat} accessCodeRequired={isAccessCodeRequired()} />;
+  return <ChatClient
+      chat={chat}
+      accessCodeRequired={isAccessCodeRequired()}
+      publishEnabled={Boolean(process.env.GITHUB_TOKEN && process.env.VERCEL_TOKEN)}
+    />;
 }
+
+// Publikacja (server action na tej stronie) woła kilka API GitHuba i Vercela.
+export const maxDuration = 60;

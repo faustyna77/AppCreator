@@ -17,8 +17,9 @@ Każdy krok kończy się czymś, co da się uruchomić i zobaczyć.
 | 7 | Panel Code / Preview z Sandpackiem | uruchamianie kodu w iframe | `code-viewer.tsx`, `code-runner.tsx` |
 | 7b | Własny model i klucz API użytkownika przez OpenRouter (nasz dodatek, nie ma go w oryginale) | API zgodne z OpenAI, gdzie trzymać cudze klucze | (brak) |
 | 8 | Rozmowa dalej: kolejne wiadomości, wersje aplikacji | historia jako kontekst LLM | `chat-box.tsx`, `chat-log.tsx` |
-| 9 | "Try to fix": błąd z podglądu wraca do modelu | pętla zwrotna | `lib/chat-auto-fix.ts` |
+| 9 | ✅ "Try to fix": błąd z podglądu wraca do modelu | pętla zwrotna | `lib/chat-auto-fix.ts` |
 | 10 | (opcjonalnie) Własny silnik podglądu na esbuild-wasm | bundlery, import maps | `lib/preview/*`, `code-runner-react.tsx` |
 | 11 | ✅ **Zrobione: https://appcreator-chi.vercel.app** (Vercel + Neon, kod dostępu, limity). Wdrożenie: Vercel + Neon **albo** ten serwer (Docker + reverse proxy z HTTPS). Przed publicznym udostępnieniem: rate limiting lub logowanie, bo każde generowanie kosztuje | hosting, zmienne środowiskowe, koszty API | `lib/server-rate-limit.ts`, `vercel/` |
+| 12 | ✅ Publikacja: przycisk „Opublikuj” → prywatne repo GitHub + projekt Vercel (nasz dodatek) | API GitHuba (Git Data) i Vercela, bezpieczeństwo kodu z AI | (brak) |
 
 Świadomie pomijamy: S3/zrzuty ekranu, Braintrust, rate limiting, OG images, benchmarki.

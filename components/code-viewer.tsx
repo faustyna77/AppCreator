@@ -13,12 +13,20 @@ import {
   SandpackLayout,
   SandpackPreview,
   SandpackProvider,
+  useErrorMessage,
 } from "@codesandbox/sandpack-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { CodeFile } from "@/lib/code-blocks";
 import { PREVIEW_DEPENDENCIES } from "@/lib/prompts";
 
-export default function CodeViewer({ files }: { files: CodeFile[] }) {
+export default function CodeViewer({
+  files,
+  onError,
+}: {
+  files: CodeFile[];
+  // Krok 9: błąd kompilacji albo uruchomienia w podglądzie (null = brak błędu).
+  onError?: (message: string | null) => void;
+}) {
   const [tab, setTab] = useState<"preview" | "code">("preview");
 
   return (
@@ -42,7 +50,11 @@ export default function CodeViewer({ files }: { files: CodeFile[] }) {
         // i renderuje go w <div id="root">. My podmieniamy tylko App i resztę plików.
         template="react-ts"
         files={{ ...toSandpackFiles(files), "/index.tsx": { code: ENTRY, hidden: true } }}
-        customSetup={{ dependencies: PREVIEW_DEPENDENCIES }}
+        // React przypięty do 18.3.1: tak obiecuje prompt i tak buduje się opublikowana
+        // aplikacja (lib/publish/template.ts). Szablon react-ts Sandpacka ma nowszego Reacta.
+        customSetup={{
+          dependencies: { react: "18.3.1", "react-dom": "18.3.1", ...PREVIEW_DEPENDENCIES },
+        }}
         options={{
           // Tailwind z CDN: skrypt skanuje klasy w DOM i generuje CSS w locie.
           // Dlatego prompt mówi modelowi "Tailwind is preloaded".
@@ -66,9 +78,40 @@ export default function CodeViewer({ files }: { files: CodeFile[] }) {
             style={{ height: "100%", display: tab === "preview" ? "flex" : "none" }}
           />
         </SandpackLayout>
+        {onError && <ErrorReporter onError={onError} />}
       </SandpackProvider>
     </div>
   );
+}
+
+// Hooki Sandpacka działają tylko WEWNĄTRZ <SandpackProvider>, dlatego osobny
+// mały komponent. Nic nie rysuje, tylko przekazuje błąd wyżej.
+//
+// Dwa źródła błędów:
+//   1. useErrorMessage(): błędy BUNDLERA (składnia, brakujący import, zła paczka).
+//      Kod nie dał się nawet uruchomić.
+//   2. postMessage z naszego pliku startowego (ENTRY niżej): błędy w TRAKCIE
+//      działania (np. "React is not defined" przy renderze, wyjątek po kliknięciu).
+//      Tych Sandpack nie zgłasza, React tylko loguje je w konsoli iframe'a.
+function ErrorReporter({ onError }: { onError: (message: string | null) => void }) {
+  const bundlerError = useErrorMessage(); // np. "Could not find module './Header'"
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      // Wiadomości przyjmujemy tylko od iframe'a Sandpacka (jego domena) i tylko
+      // w naszym formacie. Każda strona może wysłać nam postMessage.
+      if (!/\.codesandbox\.io$/.test(new URL(event.origin).hostname)) return;
+      if (event.data?.type !== "appcreator:preview-error") return;
+      setRuntimeError(String(event.data.message).slice(0, 4000));
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  const error = bundlerError ?? runtimeError;
+  useEffect(() => onError(error), [error, onError]);
+  return null;
 }
 
 // Plik startowy aplikacji (zastępuje /index.tsx z szablonu react-ts).
@@ -77,15 +120,59 @@ export default function CodeViewer({ files }: { files: CodeFile[] }) {
 // robią to modele (przełącznik w aplikacji). Domyślne "media" słuchałoby tylko
 // ustawień systemu i przełącznik by nie działał. Prompt mówi o tym modelowi.
 // (Skrypty w <head> własnego index.html bundler Sandpacka pomija, dlatego tu.)
-const ENTRY = `import { StrictMode } from "react";
+const ENTRY = `import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 
 (window as any).tailwind.config = { darkMode: "class" };
 
+// Krok 9: błędy aplikacji idą do AppCreatora (rodzica iframe'a) przez postMessage,
+// a stamtąd, przyciskiem "Spróbuj naprawić", do modelu.
+// Wysyłamy pierwszą linię błędu i kilka linii stosu z NASZYCH plików (np.
+// "at App (/App.tsx:15:31)"). Wnętrzności Reacta z node_modules modelowi
+// nic nie mówią, a każdy znak wraca w historii przy każdym kolejnym zapytaniu.
+function report(error: unknown) {
+  let message = String(error);
+  if (error instanceof Error) {
+    const frames = (error.stack ?? "")
+      .split("\\n")
+      .filter((line) => /^\\s+at /.test(line) && !line.includes("/node_modules/"))
+      .slice(0, 4)
+      .map((line) => line.replace(/https?:\\/\\/[^/]+/g, ""));
+    message = [error.name + ": " + error.message, ...frames].join("\\n");
+  }
+  window.parent.postMessage({ type: "appcreator:preview-error", message }, "*");
+}
+// Błędy poza renderem: obsługa kliknięć, setTimeout, odrzucone Promise.
+window.addEventListener("error", (e) => report(e.error ?? e.message));
+window.addEventListener("unhandledrejection", (e) => report(e.reason));
+
+// Error boundary: komponent Reacta, który łapie błędy renderowania dzieci.
+// Bez niego React 18 odmontowuje całą aplikację i zostaje biała strona.
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  componentDidCatch(error: Error) {
+    report(error);
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div style={{ padding: 24, fontFamily: "monospace", color: "#b91c1c", whiteSpace: "pre-wrap" }}>
+        <b>Aplikacja się wywróciła</b>
+        {"\\n\\n" + this.state.error.message}
+      </div>
+    );
+  }
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );
 `;

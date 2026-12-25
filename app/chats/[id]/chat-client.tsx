@@ -6,7 +6,7 @@
 //   page.tsx (serwer)        czyta czat z bazy → przekazuje go tu jako props
 //   chat-client.tsx (klient) streaming, stan, interakcje
 import dynamic from "next/dynamic";
-import { startTransition, useEffect, useRef, useState, useTransition } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { ChatCompletionStream } from "together-ai/lib/ChatCompletionStream";
 import { extractCodeFiles, extractProse, type CodeFile } from "@/lib/code-blocks";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@/lib/browser-secrets";
 import { ReplyError, requestReplyStream, useStreamContext } from "../../providers";
 import { createMessage, saveAssistantMessage } from "./actions";
+import { buildFixRequest, fixRequestError, isFixRequest } from "@/lib/fix-request";
 import PublishBar, { type PublishInfo } from "./publish-bar";
 
 // Sandpack dotyka window/document już przy imporcie, więc ładujemy go tylko
@@ -169,6 +170,54 @@ export default function ChatClient({
   const assistantMessages = chat.messages.filter((m) => m.role === "assistant");
   const shownVersion =
     assistantMessages.find((m) => m.id === selectedId) ?? assistantMessages.at(-1);
+  const latestVersion = assistantMessages.at(-1);
+
+  // Wspólne wysyłanie wiadomości: z pola tekstowego i z "Spróbuj naprawić".
+  async function sendMessage(text: string) {
+    const result = await createMessage(chat.id, text);
+    if (result.error) throw new Error(result.error);
+    setSelectedId(null); // po nowej odpowiedzi pokaż najnowszą wersję
+  }
+
+  // ── Krok 9: błąd z podglądu → model ─────────────────────────────────────
+  // Błąd zapamiętujemy razem z ID wersji, której dotyczy.
+  const [previewError, setPreviewError] = useState<{ versionId: string; message: string } | null>(null);
+  const shownVersionId = shownVersion?.id;
+  // useCallback: ta sama funkcja między renderami. Inaczej efekt w CodeViewer
+  // odpalałby się przy każdym renderze, a setState w nim wywoływałby kolejny render.
+  const handlePreviewError = useCallback(
+    (message: string | null) => {
+      setPreviewError((prev) => {
+        if (!message || !shownVersionId) return null;
+        if (prev?.versionId === shownVersionId && prev.message === message) return prev;
+        return { versionId: shownVersionId, message };
+      });
+    },
+    [shownVersionId],
+  );
+  const errorOfShown = previewError && previewError.versionId === shownVersionId ? previewError.message : null;
+  // Naprawiać ma sens tylko NAJNOWSZĄ wersję: poprawka i tak powstaje na jej podstawie.
+  const canFix = Boolean(errorOfShown) && shownVersionId === latestVersion?.id && status === "idle" && !needsReply;
+
+  // Jedna automatyczna próba na wersję (jak w oryginale). Nie próbujemy, gdy
+  // ta wersja sama była odpowiedzią na prośbę o naprawę: wtedy model mógłby
+  // kręcić się w kółko na nasz koszt. Kolejne próby tylko przyciskiem.
+  const autoFixedRef = useRef(new Set<string>());
+  const [autoFixNote, setAutoFixNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!canFix || !latestVersion || !errorOfShown) return;
+    if (autoFixedRef.current.has(latestVersion.id)) return;
+    const askedFor = chat.messages[chat.messages.indexOf(latestVersion) - 1];
+    if (askedFor?.role === "user" && isFixRequest(askedFor.content)) return;
+    // Odczekaj chwilę: błąd musi się utrzymać (Sandpack bywa w trakcie ładowania).
+    const timer = setTimeout(() => {
+      autoFixedRef.current.add(latestVersion.id);
+      setAutoFixNote("Błąd został automatycznie wysłany do modelu z prośbą o poprawkę (raz na wersję).");
+      sendMessage(buildFixRequest(errorOfShown)).catch((err) => setError((err as Error).message));
+    }, 1500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canFix, errorOfShown, latestVersion?.id]);
 
   return (
     // Dwie kolumny: czat po lewej, panel aplikacji po prawej (od ekranów lg).
@@ -189,7 +238,17 @@ export default function ChatClient({
             {chat.messages
               .filter((m) => m.role !== "system") // prompt systemowy to kulisy
               .map((m) =>
-                m.role === "user" ? (
+                m.role === "user" && isFixRequest(m.content) ? (
+                  // Prośba o naprawę (krok 9): zwięźle, szczegóły błędu po kliknięciu.
+                  <li key={m.id} className="ml-auto max-w-[80%]">
+                    <details className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                      <summary className="cursor-pointer">
+                        Prośba o naprawę: {fixRequestError(m.content).split("\n")[0]}
+                      </summary>
+                      <pre className="mt-2 whitespace-pre-wrap text-xs">{fixRequestError(m.content)}</pre>
+                    </details>
+                  </li>
+                ) : m.role === "user" ? (
                   <li key={m.id} className="ml-auto max-w-[80%]">
                     <div className="whitespace-pre-wrap rounded-xl bg-blue-600 p-4 text-sm text-white">
                       {m.content}
@@ -266,14 +325,19 @@ export default function ChatClient({
           )}
         </div>
 
+        {errorOfShown && (
+          <FixBox
+            error={errorOfShown}
+            canFix={canFix}
+            note={autoFixNote}
+            onFix={() => sendMessage(buildFixRequest(errorOfShown))}
+          />
+        )}
+
         <ChatBox
           // Pisać można tylko, gdy AI skończyło (rozmowa idzie na zmianę).
           disabled={needsReply || status !== "idle"}
-          onSend={async (text) => {
-            const result = await createMessage(chat.id, text);
-            if (result.error) throw new Error(result.error);
-            setSelectedId(null); // po nowej odpowiedzi pokaż najnowszą wersję
-          }}
+          onSend={sendMessage}
         />
       </div>
 
@@ -306,7 +370,11 @@ export default function ChatClient({
             )}
             <div className="min-h-0 flex-1">
               {/* key: inna wersja = świeży Sandpack, bez resztek stanu poprzedniej. */}
-              <CodeViewer key={shownVersion.id} files={(shownVersion.files as CodeFile[]) ?? []} />
+              <CodeViewer
+                key={shownVersion.id}
+                files={(shownVersion.files as CodeFile[]) ?? []}
+                onError={handlePreviewError}
+              />
             </div>
           </div>
         ) : (
@@ -377,6 +445,50 @@ function ChatBox({
         </button>
       </div>
     </form>
+  );
+}
+
+// Krok 9: czerwone pole z błędem podglądu i przyciskiem "Spróbuj naprawić".
+function FixBox({
+  error,
+  canFix,
+  note,
+  onFix,
+}: {
+  error: string;
+  canFix: boolean;
+  note: string | null;
+  onFix: () => Promise<void>;
+}) {
+  const [isPending, startFixing] = useTransition();
+  const [fixError, setFixError] = useState<string | null>(null);
+  return (
+    <div className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm">
+      <p className="font-medium text-red-800">Podgląd zgłasza błąd</p>
+      <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap text-xs text-red-700">{error}</pre>
+      {note && <p className="mt-2 text-xs text-gray-600">{note}</p>}
+      {canFix ? (
+        <button
+          onClick={() =>
+            startFixing(async () => {
+              setFixError(null);
+              try {
+                await onFix();
+              } catch (err) {
+                setFixError((err as Error).message);
+              }
+            })
+          }
+          disabled={isPending}
+          className="mt-2 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+        >
+          {isPending ? "Wysyłam..." : "Spróbuj naprawić"}
+        </button>
+      ) : (
+        <p className="mt-2 text-xs text-gray-500">Naprawiać można najnowszą wersję, gdy AI nie pisze.</p>
+      )}
+      {fixError && <p className="mt-1 text-xs text-red-600">{fixError}</p>}
+    </div>
   );
 }
 

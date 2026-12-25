@@ -7,7 +7,10 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL") // adres z pliku .env
+  url       = env("DATABASE_URL") // adres z pliku .env (na Vercelu: pula połączeń Neon)
+  // Migracje potrzebują bezpośredniego połączenia, bez puli (pooler w Neon nie
+  // obsługuje wszystkiego, czego używa prisma migrate). Lokalnie to ten sam adres.
+  directUrl = env("DATABASE_URL_UNPOOLED")
 }
 
 // Jedna rozmowa = jedna aplikacja rozwijana w wielu wersjach.
@@ -40,4 +43,24 @@ model Message {
   // "ostatnią pozycję" i oba chcą zapisać position + 1. Baza wpuści tylko jeden.
   // Unikalny indeks na (chatId, position) zastępuje też zwykły indeks na chatId.
   @@unique([chatId, position]) // szybkie "daj wszystkie wiadomości czatu X"
+}
+
+// Rozpoczęte generowania (przeniesione z pamięci procesu, krok 11).
+// Na Vercelu działa wiele kopii aplikacji naraz: /api/stream-reply może trafić
+// do jednej, a saveAssistantMessage do innej. Wspólna baza widzi obie.
+// messageId jako klucz główny: drugi INSERT tego samego ID baza odrzuci,
+// więc "tylko jedno generowanie na wiadomość" pilnuje sama baza, bez wyścigów.
+model GenerationClaim {
+  messageId String   @id
+  createdAt DateTime @default(now())
+}
+
+// Jedno generowanie na naszym kluczu Together = jeden wiersz.
+// Limit liczymy jako "ile wierszy z tym kluczem (np. IP) w ostatniej godzinie".
+model RateLimitHit {
+  id        Int      @id @default(autoincrement())
+  key       String // np. "ip:1.2.3.4" albo "global"
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
 }

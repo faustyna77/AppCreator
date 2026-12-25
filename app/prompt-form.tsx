@@ -8,18 +8,20 @@ import { useEffect, useState } from "react";
 import { DEFAULT_MODEL, MODELS, resolveOpenRouterModel } from "@/lib/models";
 import {
   forgetOpenRouterKey,
+  getAccessCode,
   getOpenRouterKey,
+  saveAccessCode,
   getOpenRouterModel,
   isOpenRouterKeyRemembered,
   saveOpenRouterKey,
   saveOpenRouterModel,
-} from "@/lib/openrouter-key";
+} from "@/lib/browser-secrets";
 import { requestReplyStream, useStreamContext } from "./providers";
 
 // Specjalna wartość w liście modeli: "chcę podać własny model z OpenRouter".
 const CUSTOM = "openrouter";
 
-export default function PromptForm() {
+export default function PromptForm({ accessCodeRequired }: { accessCodeRequired: boolean }) {
   const router = useRouter();
   const { setPending } = useStreamContext();
   const [prompt, setPrompt] = useState("");
@@ -30,6 +32,8 @@ export default function PromptForm() {
   const [customModel, setCustomModel] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [remember, setRemember] = useState(false);
+  // Kod dostępu do naszych modeli Together (gdy serwer go wymaga, krok 11)
+  const [accessCode, setAccessCode] = useState("");
 
   // Schowki przeglądarki istnieją tylko w przeglądarce, a komponent najpierw
   // renderuje się na serwerze. Dlatego czytamy je w useEffect, który działa
@@ -38,6 +42,7 @@ export default function PromptForm() {
     setCustomModel(getOpenRouterModel());
     setApiKey(getOpenRouterKey() ?? "");
     setRemember(isOpenRouterKeyRemembered());
+    setAccessCode(getAccessCode() ?? "");
   }, []);
 
   const isCustom = model === CUSTOM;
@@ -60,7 +65,14 @@ export default function PromptForm() {
       }
       saveOpenRouterModel(customModel.trim());
       saveOpenRouterKey(key, remember);
+    } else if (accessCodeRequired) {
+      if (!accessCode.trim()) {
+        setError("Podaj kod dostępu albo wybierz własny model z OpenRouter");
+        return;
+      }
+      saveAccessCode(accessCode.trim(), true); // kod to nie klucz płatniczy, pamiętamy go
     }
+    const code = !isCustom && accessCodeRequired ? accessCode.trim() : null;
 
     setIsLoading(true);
     setError(null);
@@ -69,7 +81,10 @@ export default function PromptForm() {
       // i nigdy nie trafia do przeglądarki: zna go tylko serwer.
       const response = await fetch("/api/create-chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(code ? { "X-Access-Code": code } : {}),
+        },
         // Klucz OpenRouter NIE leci tutaj: tworzenie czatu go nie potrzebuje.
         body: JSON.stringify(
           isCustom
@@ -86,7 +101,10 @@ export default function PromptForm() {
       // Trik z oryginału: zamawiamy odpowiedź AI JUŻ TERAZ, bez await.
       // Model zaczyna pisać w trakcie przechodzenia na stronę czatu,
       // a ta odbierze gotowy Promise ze wspólnego Contextu (providers.tsx).
-      const promise = requestReplyStream(lastMessageId, key);
+      const promise = requestReplyStream(lastMessageId, {
+        openRouterKey: key,
+        accessCode: code,
+      });
       // Jeśli żądanie padnie, zanim strona czatu podepnie swoje .catch (np. zły
       // klucz odrzucony w 0,3 s), przeglądarka zgłosiłaby "unhandledRejection".
       // Pusty catch oznacza Promise jako obsłużony. Strona czatu i tak dostanie błąd.
@@ -139,6 +157,23 @@ export default function PromptForm() {
           {isLoading ? "Tworzę czat..." : "Generuj"}
         </button>
       </div>
+
+      {!isCustom && accessCodeRequired && (
+        <label className="mt-3 block rounded-xl border border-gray-200 bg-white p-4 text-sm">
+          <span className="text-gray-600">Kod dostępu</span>
+          <input
+            type="password"
+            autoComplete="off"
+            value={accessCode}
+            onChange={(e) => setAccessCode(e.target.value)}
+            placeholder="Wpisz otrzymany kod"
+            className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 font-mono outline-none focus:border-blue-500"
+          />
+          <span className="mt-1 block text-xs text-gray-400">
+            Nie masz kodu? Wybierz „Własny model (OpenRouter)” i użyj swojego klucza.
+          </span>
+        </label>
+      )}
 
       {isCustom && (
         <fieldset className="mt-3 space-y-3 rounded-xl border border-gray-200 bg-white p-4 text-sm">

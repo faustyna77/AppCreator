@@ -1,5 +1,6 @@
 // Strona główna (URL "/"). To Server Component: sam nie ma interakcji,
 // tylko wyświetla nagłówek i osadza interaktywny formularz (Client Component).
+import { isAccessCodeRequired } from "@/lib/access";
 import PromptForm from "./prompt-form";
 
 export default function Home() {
@@ -12,7 +13,9 @@ export default function Home() {
         Opisz, co chcesz zbudować, a AI napisze kod i od razu go uruchomi.
       </p>
 
-      <PromptForm />
+      {/* Serwer wie, czy ACCESS_CODE jest ustawiony; przeglądarka dostaje tylko
+          tak/nie, nigdy sam kod. */}
+      <PromptForm accessCodeRequired={isAccessCodeRequired()} />
     </main>
   );
 }

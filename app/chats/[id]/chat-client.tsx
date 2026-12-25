@@ -9,7 +9,14 @@ import dynamic from "next/dynamic";
 import { startTransition, useEffect, useRef, useState, useTransition } from "react";
 import { ChatCompletionStream } from "together-ai/lib/ChatCompletionStream";
 import { extractCodeFiles, extractProse, type CodeFile } from "@/lib/code-blocks";
-import { forgetOpenRouterKey, getOpenRouterKey, saveOpenRouterKey } from "@/lib/openrouter-key";
+import {
+  forgetAccessCode,
+  forgetOpenRouterKey,
+  getAccessCode,
+  getOpenRouterKey,
+  saveAccessCode,
+  saveOpenRouterKey,
+} from "@/lib/browser-secrets";
 import { ReplyError, requestReplyStream, useStreamContext } from "../../providers";
 import { createMessage, saveAssistantMessage } from "./actions";
 
@@ -35,7 +42,13 @@ type Chat = {
   messages: ChatMessage[];
 };
 
-export default function ChatClient({ chat }: { chat: Chat }) {
+export default function ChatClient({
+  chat,
+  accessCodeRequired,
+}: {
+  chat: Chat;
+  accessCodeRequired: boolean; // czy nasze modele Together wymagają kodu (krok 11)
+}) {
   const { pending, setPending } = useStreamContext();
   const [streamText, setStreamText] = useState("");
   const [status, setStatus] = useState<"idle" | "streaming" | "saving" | "error">("idle");
@@ -70,13 +83,15 @@ export default function ChatClient({ chat }: { chat: Chat }) {
     if (pending?.messageId === lastMessage.id) {
       promise = pending.promise;
     } else {
+      // Czat OpenRouter potrzebuje klucza, czat Together (na serwerze z kodem) kodu.
       const key = isOpenRouter ? getOpenRouterKey() : null;
-      if (isOpenRouter && !key) {
-        // Np. inna przeglądarka albo zamknięta karta: klucza nie ma, pytamy o niego.
+      const code = !isOpenRouter && accessCodeRequired ? getAccessCode() : null;
+      if ((isOpenRouter && !key) || (!isOpenRouter && accessCodeRequired && !code)) {
+        // Np. inna przeglądarka albo zamknięta karta: sekretu nie ma, pytamy o niego.
         setNeedsKey(true);
         return;
       }
-      promise = requestReplyStream(lastMessage.id, key);
+      promise = requestReplyStream(lastMessage.id, { openRouterKey: key, accessCode: code });
     }
     setPending(null);
     setError(null);
@@ -119,16 +134,22 @@ export default function ChatClient({ chat }: { chat: Chat }) {
       })
       .catch((err: Error) => {
         setError(err.message);
-        // 401 przy czacie OpenRouter = brak klucza albo klucz odrzucony.
-        if (isOpenRouter && err instanceof ReplyError && err.status === 401) {
-          forgetOpenRouterKey(); // odrzucony klucz nie ma sensu trzymać ani wysyłać ponownie
+        // 401/403 = brak sekretu albo sekret odrzucony (klucz OpenRouter albo kod).
+        // Odrzuconego nie ma sensu trzymać ani wysyłać ponownie.
+        const status = err instanceof ReplyError ? err.status : 0;
+        if (isOpenRouter && status === 401) {
+          forgetOpenRouterKey();
+          setNeedsKey(true);
+          setStatus("idle");
+        } else if (!isOpenRouter && (status === 401 || status === 403)) {
+          forgetAccessCode();
           setNeedsKey(true);
           setStatus("idle");
         } else {
           setStatus("error");
         }
       });
-  }, [needsReply, lastMessage, pending, setPending, chat.id, isOpenRouter, attempt]);
+  }, [needsReply, lastMessage, pending, setPending, chat.id, isOpenRouter, accessCodeRequired, attempt]);
 
   // Przewijanie kodu na dół w miarę, jak przybywa tekstu.
   useEffect(() => {
@@ -229,9 +250,11 @@ export default function ChatClient({ chat }: { chat: Chat }) {
 
           {needsKey && (
             <KeyPrompt
+              kind={isOpenRouter ? "openrouter" : "access"}
               error={error}
               onSubmit={(key, remember) => {
-                saveOpenRouterKey(key, remember);
+                if (isOpenRouter) saveOpenRouterKey(key, remember);
+                else saveAccessCode(key, remember);
                 setNeedsKey(false);
                 setAttempt((a) => a + 1);
               }}
@@ -336,9 +359,11 @@ function ChatBox({
 
 // Mini-formularz klucza, gdy czat z OpenRouter nie ma go w tej przeglądarce.
 function KeyPrompt({
+  kind,
   error,
   onSubmit,
 }: {
+  kind: "openrouter" | "access";
   error: string | null;
   onSubmit: (key: string, remember: boolean) => void;
 }) {
@@ -352,14 +377,18 @@ function KeyPrompt({
       }}
       className="mt-4 space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm"
     >
-      <p className="font-medium">Ten czat używa Twojego modelu z OpenRouter. Podaj klucz API.</p>
+      <p className="font-medium">
+        {kind === "openrouter"
+          ? "Ten czat używa Twojego modelu z OpenRouter. Podaj klucz API."
+          : "Ten czat używa modeli aplikacji. Podaj kod dostępu."}
+      </p>
       {error && <p className="text-red-600">{error}</p>}
       <input
         type="password"
         autoComplete="off"
         value={key}
         onChange={(e) => setKey(e.target.value)}
-        placeholder="sk-or-v1-..."
+        placeholder={kind === "openrouter" ? "sk-or-v1-..." : "Kod dostępu"}
         className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-mono outline-none focus:border-blue-500"
       />
       <div className="flex items-center justify-between">

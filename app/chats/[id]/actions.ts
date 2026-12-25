@@ -11,7 +11,7 @@
 import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { extractCodeFiles, type CodeFile } from "@/lib/code-blocks";
-import { hasGenerationClaim } from "@/lib/generation-claims";
+import { hasGenerationClaim, releaseGeneration } from "@/lib/generation-claims";
 
 const MAX_REPLY_CHARS = 200_000;
 const MAX_MESSAGE_CHARS = 5000; // ten sam limit co dla pierwszego promptu
@@ -63,7 +63,7 @@ export async function saveAssistantMessage(chatId: string, text: string) {
     where: { chatId },
     orderBy: { position: "desc" },
   });
-  if (lastMessage?.role !== "user" || !hasGenerationClaim(lastMessage.id)) {
+  if (lastMessage?.role !== "user" || !(await hasGenerationClaim(lastMessage.id))) {
     throw new Error("Brak oczekującego generowania w tym czacie");
   }
 
@@ -95,6 +95,9 @@ export async function saveAssistantMessage(chatId: string, text: string) {
       position: lastMessage.position + 1,
     },
   });
+  // Odpowiedź zapisana, zgłoszenie już niepotrzebne. Ponowne generowanie i tak
+  // zablokuje to, że ostatnia wiadomość jest teraz od AI.
+  await releaseGeneration(lastMessage.id);
 
   // 3. Każemy Next.js wyrenderować stronę czatu od nowa. page.tsx przeczyta
   //    bazę jeszcze raz i przeglądarka dostanie nową wiadomość w tej samej

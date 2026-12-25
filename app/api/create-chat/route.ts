@@ -10,6 +10,7 @@
 import { prisma } from "@/lib/prisma";
 import { resolveModel, resolveOpenRouterModel } from "@/lib/models";
 import { SYSTEM_PROMPT } from "@/lib/prompts";
+import { checkAccessCode } from "@/lib/access";
 
 const MAX_PROMPT_CHARS = 5000;
 
@@ -29,6 +30,12 @@ export async function POST(request: Request) {
   }
   if (!model) {
     return Response.json({ error: "Nieznany model" }, { status: 400 });
+  }
+  // Czat na naszym kluczu: sprawdzamy kod już tutaj, żeby nie tworzyć czatów,
+  // dla których i tak nie da się wygenerować odpowiedzi (krok 11).
+  if (provider === "together") {
+    const denied = checkAccessCode(request);
+    if (denied) return Response.json({ error: await denied.text() }, { status: denied.status });
   }
 
   // 2. Zapis czatu i dwóch pierwszych wiadomości jednym zapytaniem.

@@ -5,7 +5,7 @@
   "packageManager": "pnpm@9.15.9",
   "scripts": {
     "dev": "next dev -H 127.0.0.1 -p 3001",
-    "build": "next build",
+    "build": "prisma migrate deploy && next build",
     "start": "next start -H 127.0.0.1 -p 3001",
     "db:migrate": "prisma migrate dev",
     "db:studio": "prisma studio --port 5555 --hostname 127.0.0.1",

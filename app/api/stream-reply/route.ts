@@ -22,6 +22,7 @@ import {
   resolveOpenRouterModel,
 } from "@/lib/models";
 import { claimGeneration, releaseGeneration } from "@/lib/generation-claims";
+import { checkAccessCode, checkRateLimit } from "@/lib/access";
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
@@ -46,13 +47,28 @@ export async function POST(request: Request) {
   if (isOpenRouter && !userKey) {
     return new Response("Podaj klucz API OpenRouter", { status: 401 });
   }
+  // Czat na naszym kluczu Together: potrzebny kod dostępu (jeśli ustawiony, krok 11).
+  if (!isOpenRouter) {
+    const denied = checkAccessCode(request);
+    if (denied) return denied;
+  }
 
   const newer = await prisma.message.count({
     where: { chatId: message.chatId, position: { gt: message.position } },
   });
   // Jedno generowanie na wiadomość (dwa kliknięcia, dwie karty = jeden koszt).
-  if (newer > 0 || !claimGeneration(messageId)) {
+  if (newer > 0 || !(await claimGeneration(messageId))) {
     return new Response("Odpowiedź już powstała lub powstaje", { status: 409 });
+  }
+  // Limit liczymy dopiero po zgłoszeniu, żeby liczyły się tylko prawdziwe
+  // generowania (a nie np. odrzucone duplikaty). Za OpenRouter płaci użytkownik,
+  // więc limit dotyczy tylko naszego klucza.
+  if (!isOpenRouter) {
+    const limited = await checkRateLimit(request);
+    if (limited) {
+      await releaseGeneration(messageId);
+      return limited;
+    }
   }
 
   // 2. Składamy historię rozmowy: system + wszystkie wiadomości do tej włącznie.
@@ -73,7 +89,7 @@ export async function POST(request: Request) {
     ? resolveOpenRouterModel(message.chat.model)
     : (resolveModel(message.chat.model) ?? DEFAULT_MODEL);
   if (!model) {
-    releaseGeneration(messageId);
+    await releaseGeneration(messageId);
     return new Response("Nieprawidłowy model", { status: 400 });
   }
 
@@ -99,7 +115,7 @@ export async function POST(request: Request) {
       { signal: request.signal },
     );
   } catch (err) {
-    releaseGeneration(messageId); // nie udało się, więc wolno spróbować ponownie
+    await releaseGeneration(messageId); // nie udało się, więc wolno spróbować ponownie
     return new Response(describeError(err, isOpenRouter), {
       status: err instanceof APIError && err.status ? err.status : 502,
     });
@@ -119,12 +135,12 @@ export async function POST(request: Request) {
           if (done) controller.close();
           else controller.enqueue(value);
         } catch (err) {
-          releaseGeneration(messageId);
+          await releaseGeneration(messageId).catch(() => {});
           controller.error(err);
         }
       },
-      cancel(reason) {
-        releaseGeneration(messageId);
+      async cancel(reason) {
+        await releaseGeneration(messageId).catch(() => {});
         return reader.cancel(reason);
       },
     }),

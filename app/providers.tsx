@@ -33,17 +33,22 @@ export const useStreamContext = () => useContext(StreamContext);
 
 // Wspólna funkcja: wyślij żądanie o odpowiedź i zwróć Promise streamu.
 // Używa jej formularz (nowy czat) i strona czatu (gdy trzeba zacząć samemu).
-// openRouterKey: tylko dla czatów z własnym modelem. Leci w nagłówku, nie w URL,
-// bo adresy URL lądują w logach serwerów i historii przeglądarki.
+// Sekrety lecą w nagłówkach, nie w URL, bo adresy URL lądują w logach serwerów
+// i historii przeglądarki:
+//   openRouterKey  czat z własnym modelem (krok 7b)
+//   accessCode     czat na naszym kluczu Together, gdy serwer wymaga kodu (krok 11)
+export type ReplySecrets = { openRouterKey?: string | null; accessCode?: string | null };
+
 export function requestReplyStream(
   messageId: string,
-  openRouterKey?: string | null,
+  { openRouterKey, accessCode }: ReplySecrets = {},
 ): Promise<ReadableStream> {
   return fetch("/api/stream-reply", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       ...(openRouterKey ? { "X-OpenRouter-Key": openRouterKey } : {}),
+      ...(accessCode ? { "X-Access-Code": accessCode } : {}),
     },
     body: JSON.stringify({ messageId }),
   }).then(async (response) => {

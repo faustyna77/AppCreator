@@ -4,6 +4,7 @@
 // dane do interaktywnej części (chat-client.tsx), która działa w przeglądarce.
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { isAccessCodeRequired } from "@/lib/access";
 import ChatClient from "./chat-client";
 
 export default async function ChatPage({
@@ -30,5 +31,5 @@ export default async function ChatPage({
   });
   if (!chat) notFound(); // nieistniejący czat → strona 404
 
-  return <ChatClient chat={chat} />;
+  return <ChatClient chat={chat} accessCodeRequired={isAccessCodeRequired()} />;
 }
